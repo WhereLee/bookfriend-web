@@ -1,0 +1,263 @@
+import { expect, test } from "@playwright/test";
+import {
+  createSession,
+  deleteSession,
+  listBooks,
+  pickLongSession,
+  pickSession,
+  pickSessionWithCitations,
+  trackErrors,
+} from "./harness";
+
+test("library lists books and opens the reader", async ({ page, request }) => {
+  const errors = trackErrors(page);
+  const picked = await pickSession(request);
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(
+    "继续读，继续聊",
+  );
+
+  await page.goto(picked.url);
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "回书房" })).toBeVisible();
+  await page.locator(".session-row-wrap").first().hover();
+  await expect(
+    page.getByRole("button", { name: /删除会话/ }).first(),
+  ).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test("upload dialog prefills the title and can cancel", async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "我的小说.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("第一章 开端\n张三走进房间。\n", "utf-8"),
+  });
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("放进来的是哪本书？");
+  await expect(dialog.getByLabel("书名")).toHaveValue("我的小说");
+
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toBeHidden();
+
+  expect(errors).toEqual([]);
+});
+
+test("session delete API removes a disposable session", async ({
+  request,
+}) => {
+  const books = await listBooks(request);
+  expect(books.length, "E2E 需要本地书库：至少一本书").toBeGreaterThan(0);
+  const created = await createSession(request, books[0].id);
+  await deleteSession(request, created.id);
+  const missing = await request.get(
+    `/api/sessions/${encodeURIComponent(created.id)}/journal`,
+  );
+  expect(missing.status()).toBe(404);
+});
+
+test("deleting the active session asks in-app and leaves a usable page", async ({
+  page,
+  request,
+}) => {
+  const errors = trackErrors(page);
+  const failed: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() === 404) failed.push(response.url());
+  });
+  const picked = await pickSession(request);
+  const created = await createSession(request, picked.book.id);
+  await page.goto(`/books/${picked.book.id}/sessions/${created.id}`);
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toBeVisible();
+
+  const activeRow = page.locator(".session-row-wrap", {
+    has: page.locator(".session-row.is-active"),
+  });
+  await activeRow.getByRole("button", { name: /删除会话/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("删除这段对话？")).toBeVisible();
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(created.id));
+
+  await activeRow.getByRole("button", { name: /删除会话/ }).click();
+  await dialog.getByRole("button", { name: "删除", exact: true }).click();
+
+  await expect(page).not.toHaveURL(new RegExp(created.id));
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toBeVisible();
+  expect(failed).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("citation drawer opens the original text and closes with Escape", async ({
+  page,
+  request,
+}) => {
+  const errors = trackErrors(page);
+  const picked = await pickSessionWithCitations(request);
+  await page.goto(picked.url);
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toBeVisible();
+
+  const citation = page.getByRole("button", { name: /引用 \d+ 处/ }).first();
+  await expect(citation).toBeVisible({ timeout: 15_000 });
+  await citation.click();
+  const drawer = page.locator(".dialog-content.citation");
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText("原文");
+  await expect(drawer).toContainText("引用只用于回到原文");
+
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+
+  expect(errors).toEqual([]);
+});
+
+test("citation drawer traps focus and restores it", async ({
+  page,
+  request,
+}) => {
+  const errors = trackErrors(page);
+  const picked = await pickSessionWithCitations(request);
+  await page.goto(picked.url);
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toBeVisible();
+
+  const citation = page.getByRole("button", { name: /引用 \d+ 处/ }).first();
+  await expect(citation).toBeVisible({ timeout: 15_000 });
+  await citation.click();
+  const drawer = page.locator(".dialog-content.citation");
+  await expect(drawer).toBeVisible();
+
+  await page.keyboard.press("Tab");
+  const inside = await page.evaluate(() => {
+    const dialog = document.querySelector(".dialog-content.citation");
+    return Boolean(dialog?.contains(document.activeElement));
+  });
+  expect(inside).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(citation).toBeFocused();
+
+  expect(errors).toEqual([]);
+});
+
+test("responsive widths keep the reader usable", async ({ page, request }) => {
+  const errors = trackErrors(page);
+  const picked = await pickSession(request);
+
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(picked.url);
+    await expect(
+      page.getByRole("textbox", { name: "输入问题" }),
+    ).toBeVisible();
+    const column = page.locator(".chat-inner").first();
+    const box = await column.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeLessThanOrEqual(780);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(1);
+    if (width === 390) {
+      await expect(
+        page.getByRole("button", { name: "会话列表" }),
+      ).toBeVisible();
+    }
+  }
+
+  expect(errors).toEqual([]);
+});
+
+test("long answer scrolls without breaking the reading column", async ({
+  page,
+  request,
+}) => {
+  const errors = trackErrors(page);
+  const picked = await pickLongSession(request);
+  await page.goto(picked.url);
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toBeVisible();
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const scroll = document.querySelector(".chat-scroll") as HTMLElement;
+        return (scroll?.scrollHeight ?? 0) - (scroll?.clientHeight ?? 0);
+      }),
+    )
+    .toBeGreaterThan(0);
+
+  const metrics = await page.evaluate(() => {
+    const scroll = document.querySelector(".chat-scroll") as HTMLElement;
+    return {
+      scrollHeight: scroll?.scrollHeight ?? 0,
+      clientHeight: scroll?.clientHeight ?? 0,
+      overflow:
+        document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+  expect(metrics.overflow).toBeLessThanOrEqual(1);
+
+  await page.evaluate(() => {
+    const scroll = document.querySelector(".chat-scroll") as HTMLElement;
+    scroll.scrollTop = scroll.scrollHeight;
+  });
+  await expect(
+    page.getByRole("textbox", { name: "输入问题" }),
+  ).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test("reduced motion collapses animations", async ({ page, request }) => {
+  const errors = trackErrors(page);
+  const picked = await pickSession(request);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(picked.url);
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toBeVisible();
+
+  const values = await page.evaluate(() => {
+    const button = document.querySelector(".primary-button") as HTMLElement;
+    const style = getComputedStyle(button);
+    return {
+      animationDuration: style.animationDuration,
+      animationIterationCount: style.animationIterationCount,
+      transitionDuration: style.transitionDuration,
+    };
+  });
+  expect(values.animationDuration).toBe("0.001s");
+  expect(values.animationIterationCount).toBe("1");
+  expect(values.transitionDuration).toBe("0.001s");
+
+  expect(errors).toEqual([]);
+});
+
+test("1440 layout keeps a readable measure and an accessible composer", async ({
+  page,
+  request,
+}) => {
+  const errors = trackErrors(page);
+  const picked = await pickSession(request);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(picked.url);
+
+  const column = page.locator(".chat-inner").first();
+  await expect(column).toBeVisible();
+  const box = await column.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeLessThanOrEqual(780);
+  expect(box!.width).toBeGreaterThanOrEqual(560);
+
+  const composer = page.getByRole("textbox", { name: "输入问题" });
+  await composer.focus();
+  await expect(composer).toBeFocused();
+
+  expect(errors).toEqual([]);
+});
