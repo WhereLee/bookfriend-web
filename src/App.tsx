@@ -16,6 +16,11 @@ const HarnessChatPage = lazy(() =>
     default: module.HarnessChatPage,
   })),
 );
+const AdminPage = lazy(() =>
+  import("./features/admin/AdminPage").then((module) => ({
+    default: module.AdminPage,
+  })),
+);
 
 function LoadingPage() {
   return (
@@ -50,6 +55,8 @@ export function App() {
           element={<HarnessBookPage />}
         />
         <Route path="/harness/:sessionId" element={<HarnessChatPage />} />
+        <Route path="/admin" element={<AdminPage />} />
+        <Route path="/admin/*" element={<AdminPage />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </Suspense>
