@@ -385,7 +385,7 @@ function OverviewTab() {
   );
 }
 
-function UsersTab() {
+function UsersTab({ readOnly }: { readOnly: boolean }) {
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -459,6 +459,7 @@ function UsersTab() {
                   <td>
                     <select
                       value={user.role}
+                      disabled={readOnly}
                       onChange={(e) => update.mutate({ id: user.id, body: { role: e.target.value } })}
                     >
                       <option value="USER">USER</option>
@@ -467,21 +468,27 @@ function UsersTab() {
                     </select>
                   </td>
                   <td>
-                    <button
-                      className="ghost-button"
-                      onClick={() =>
-                        update.mutate({
-                          id: user.id,
-                          body: { status: user.status === "ACTIVE" ? "DISABLED" : "ACTIVE" },
-                        })
-                      }
-                    >
-                      {user.status === "ACTIVE" ? "禁用" : "启用"}
-                    </button>
+                    {readOnly ? (
+                      <span>{user.status}</span>
+                    ) : (
+                      <button
+                        className="ghost-button"
+                        onClick={() =>
+                          update.mutate({
+                            id: user.id,
+                            body: { status: user.status === "ACTIVE" ? "DISABLED" : "ACTIVE" },
+                          })
+                        }
+                      >
+                        {user.status === "ACTIVE" ? "禁用" : "启用"}
+                      </button>
+                    )}
                   </td>
                   <td>{formatTime(user.lastLoginAt)}</td>
                   <td>
-                    <button className="ghost-button" onClick={() => askReset(user)}>重置密码</button>
+                    {readOnly ? "只读" : (
+                      <button className="ghost-button" onClick={() => askReset(user)}>重置密码</button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -495,7 +502,7 @@ function UsersTab() {
   );
 }
 
-function ProductsTab() {
+function ProductsTab({ readOnly }: { readOnly: boolean }) {
   const queryClient = useQueryClient();
   const [sku, setSku] = useState("");
   const [name, setName] = useState("");
@@ -528,15 +535,17 @@ function ProductsTab() {
     <div className="admin-tab-content">
       {message ? <Notice kind="ok">{message}</Notice> : null}
       {products.error ? <Notice kind="error">{errorMessage(products.error)}</Notice> : null}
-      <Section title="新建商品">
-        <form className="admin-grid-form" onSubmit={submit}>
-          <label>SKU<input value={sku} onChange={(e) => setSku(e.target.value)} required /></label>
-          <label>名称<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
-          <label>Token 数<input type="number" min={1} value={tokenAmount} onChange={(e) => setTokenAmount(Number(e.target.value))} /></label>
-          <label>价格（分）<input type="number" min={1} value={priceCents} onChange={(e) => setPriceCents(Number(e.target.value))} /></label>
-          <button className="primary-button" type="submit" disabled={create.isPending}>创建商品</button>
-        </form>
-      </Section>
+      {!readOnly ? (
+        <Section title="新建商品">
+          <form className="admin-grid-form" onSubmit={submit}>
+            <label>SKU<input value={sku} onChange={(e) => setSku(e.target.value)} required /></label>
+            <label>名称<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
+            <label>Token 数<input type="number" min={1} value={tokenAmount} onChange={(e) => setTokenAmount(Number(e.target.value))} /></label>
+            <label>价格（分）<input type="number" min={1} value={priceCents} onChange={(e) => setPriceCents(Number(e.target.value))} /></label>
+            <button className="primary-button" type="submit" disabled={create.isPending}>创建商品</button>
+          </form>
+        </Section>
+      ) : null}
       <Section title="商品列表">
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -547,9 +556,11 @@ function ProductsTab() {
                   <td>{product.id}</td><td className="admin-mono">{product.sku}</td><td>{product.name}</td>
                   <td>{product.tokenAmount}</td><td>{formatMoney(product.priceCents)}</td>
                   <td>{product.status}</td><td>{formatTime(product.updatedAt)}</td>
-                  <td><button className="ghost-button" onClick={() => toggle.mutate(product)}>
-                    {product.status === "ACTIVE" ? "下架" : "上架"}
-                  </button></td>
+                  <td>{readOnly ? "只读" : (
+                    <button className="ghost-button" onClick={() => toggle.mutate(product)}>
+                      {product.status === "ACTIVE" ? "下架" : "上架"}
+                    </button>
+                  )}</td>
                 </tr>
               ))}
             </tbody>
@@ -560,7 +571,7 @@ function ProductsTab() {
   );
 }
 
-function FlashSalesTab() {
+function FlashSalesTab({ readOnly }: { readOnly: boolean }) {
   const queryClient = useQueryClient();
   const products = useQuery({ queryKey: ["admin", "products"], queryFn: fetchProducts });
   const activities = useQuery({ queryKey: ["admin", "flashsales"], queryFn: fetchActivities });
@@ -596,8 +607,9 @@ function FlashSalesTab() {
     <div className="admin-tab-content">
       {message ? <Notice kind="ok">{message}</Notice> : null}
       {activities.error ? <Notice kind="error">{errorMessage(activities.error)}</Notice> : null}
-      <Section title="创建秒杀活动">
-        <form className="admin-grid-form" onSubmit={submit}>
+      {!readOnly ? (
+        <Section title="创建秒杀活动">
+          <form className="admin-grid-form" onSubmit={submit}>
           <label>商品
             <select value={form.productId} onChange={(e) => setForm({ ...form, productId: Number(e.target.value) })}>
               {(products.data ?? []).filter((p) => p.status === "ACTIVE").map((p) => (
@@ -612,10 +624,11 @@ function FlashSalesTab() {
           <label>支付超时(分)<input type="number" min={1} max={1440} value={form.paymentTimeoutMinutes} onChange={(e) => setForm({ ...form, paymentTimeoutMinutes: Number(e.target.value) })} /></label>
           <label>开始时间<input type="datetime-local" value={toInputLocal(form.startsAt)} onChange={(e) => setForm({ ...form, startsAt: fromInputLocal(e.target.value) })} required /></label>
           <label>结束时间<input type="datetime-local" value={toInputLocal(form.endsAt)} onChange={(e) => setForm({ ...form, endsAt: fromInputLocal(e.target.value) })} required /></label>
-          <button className="primary-button" type="submit" disabled={create.isPending}>创建活动</button>
-        </form>
-        <p className="admin-muted">折扣 10000 表示原价，8000 表示 8 折；时间按浏览器时区输入并转换为服务端时间。</p>
-      </Section>
+            <button className="primary-button" type="submit" disabled={create.isPending}>创建活动</button>
+          </form>
+          <p className="admin-muted">折扣 10000 表示原价，8000 表示 8 折；时间按浏览器时区输入并转换为服务端时间。</p>
+        </Section>
+      ) : null}
       <Section title="活动列表">
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -630,10 +643,14 @@ function FlashSalesTab() {
                   <td>{formatTime(activity.startsAt)} ~ {formatTime(activity.endsAt)}</td>
                   <td>{activity.paymentTimeoutMinutes} 分钟</td>
                   <td className="admin-row-actions">
-                    <button className="ghost-button" onClick={() => rename(activity)}>改名</button>
-                    <button className="ghost-button" onClick={() => reconcile.mutate(activity.id)}>对账</button>
-                    <button className="ghost-button" onClick={() => rebuild.mutate(activity.id)}>重建缓存</button>
-                    <button className="ghost-button" disabled={activity.status === "ENDED"} onClick={() => end.mutate(activity.id)}>提前结束</button>
+                    {readOnly ? "只读" : (
+                      <>
+                        <button className="ghost-button" onClick={() => rename(activity)}>改名</button>
+                        <button className="ghost-button" onClick={() => reconcile.mutate(activity.id)}>对账</button>
+                        <button className="ghost-button" onClick={() => rebuild.mutate(activity.id)}>重建缓存</button>
+                        <button className="ghost-button" disabled={activity.status === "ENDED"} onClick={() => end.mutate(activity.id)}>提前结束</button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -645,7 +662,7 @@ function FlashSalesTab() {
   );
 }
 
-function PricingTab() {
+function PricingTab({ readOnly }: { readOnly: boolean }) {
   const queryClient = useQueryClient();
   const [message, setMessage] = useState("");
   const [form, setForm] = useState({
@@ -673,8 +690,9 @@ function PricingTab() {
   return (
     <div className="admin-tab-content">
       {message ? <Notice kind="ok">{message}</Notice> : null}
-      <Section title="新增定价版本" description="按 provider/model 维护新版本；生效时间到达后自动用于结算。">
-        <form className="admin-grid-form" onSubmit={submit}>
+      {!readOnly ? (
+        <Section title="新增定价版本" description="按 provider/model 维护新版本；生效时间到达后自动用于结算。">
+          <form className="admin-grid-form" onSubmit={submit}>
           <label>Provider<input value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })} required /></label>
           <label>Model<input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} required /></label>
           <label>输入/1K<input type="number" min={0} value={form.inputCreditsPerK} onChange={(e) => setForm({ ...form, inputCreditsPerK: Number(e.target.value) })} /></label>
@@ -682,9 +700,10 @@ function PricingTab() {
           <label>推理/1K<input type="number" min={0} value={form.reasoningCreditsPerK} onChange={(e) => setForm({ ...form, reasoningCreditsPerK: Number(e.target.value) })} /></label>
           <label>缓存/1K<input type="number" min={0} value={form.cachedCreditsPerK} onChange={(e) => setForm({ ...form, cachedCreditsPerK: Number(e.target.value) })} /></label>
           <label>生效时间<input type="datetime-local" value={toInputLocal(form.effectiveFrom)} onChange={(e) => setForm({ ...form, effectiveFrom: fromInputLocal(e.target.value) })} required /></label>
-          <button className="primary-button" type="submit" disabled={create.isPending}>创建版本</button>
-        </form>
-      </Section>
+            <button className="primary-button" type="submit" disabled={create.isPending}>创建版本</button>
+          </form>
+        </Section>
+      ) : null}
       <Section title="定价规则">
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -696,7 +715,9 @@ function PricingTab() {
                   <td>{rule.inputCreditsPerK} / {rule.outputCreditsPerK} / {rule.reasoningCreditsPerK} / {rule.cachedCreditsPerK}</td>
                   <td>{formatTime(rule.effectiveFrom)}</td>
                   <td>{rule.active ? "启用" : "停用"}</td>
-                  <td><button className="ghost-button" disabled={!rule.active} onClick={() => deactivate.mutate(rule.id)}>停用</button></td>
+                  <td>{readOnly ? "只读" : (
+                    <button className="ghost-button" disabled={!rule.active} onClick={() => deactivate.mutate(rule.id)}>停用</button>
+                  )}</td>
                 </tr>
               ))}
             </tbody>
@@ -916,7 +937,11 @@ function fromInputLocal(value: string): string {
 export function AdminPage() {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<AdminUser | null>(() => (getAdminToken() ? getAdminUser() : null));
-  const [tab, setTab] = useState<TabKey>("overview");
+  const [tab, setTab] = useState<TabKey>(() => {
+    const initialUser = getAdminToken() ? getAdminUser() : null;
+    return initialUser?.role === "ADMIN" ? "overview" : "orders";
+  });
+  const isAdmin = user?.role === "ADMIN";
 
   useEffect(() => {
     const onCleared = () => {
@@ -928,7 +953,14 @@ export function AdminPage() {
   }, [queryClient]);
 
   if (!user) {
-    return <LoginView onSuccess={(nextUser) => setUser(nextUser)} />;
+    return (
+      <LoginView
+        onSuccess={(nextUser) => {
+          setTab(nextUser.role === "ADMIN" ? "overview" : "orders");
+          setUser(nextUser);
+        }}
+      />
+    );
   }
   if (user.mustChangePassword) {
     return <ForcePasswordChange user={user} />;
@@ -938,13 +970,14 @@ export function AdminPage() {
     queryClient.clear();
     setUser(null);
   };
+  const visibleTabs = TABS.filter((item) => isAdmin || item.key !== "overview");
   const renderTab = () => {
     switch (tab) {
-      case "overview": return <OverviewTab />;
-      case "users": return <UsersTab />;
-      case "products": return <ProductsTab />;
-      case "flashsales": return <FlashSalesTab />;
-      case "pricing": return <PricingTab />;
+      case "overview": return isAdmin ? <OverviewTab /> : <OrdersTab />;
+      case "users": return <UsersTab readOnly={!isAdmin} />;
+      case "products": return <ProductsTab readOnly={!isAdmin} />;
+      case "flashsales": return <FlashSalesTab readOnly={!isAdmin} />;
+      case "pricing": return <PricingTab readOnly={!isAdmin} />;
       case "orders": return <OrdersTab />;
       case "payments": return <PaymentsTab />;
       case "refunds": return <RefundsTab />;
@@ -966,7 +999,7 @@ export function AdminPage() {
         </div>
       </header>
       <nav className="admin-tabs">
-        {TABS.map((item) => (
+        {visibleTabs.map((item) => (
           <button
             key={item.key}
             className={tab === item.key ? "admin-tab admin-tab-active" : "admin-tab"}

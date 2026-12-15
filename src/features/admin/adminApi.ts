@@ -6,11 +6,11 @@ export type AdminUser = {
   username: string;
   displayName: string;
   role: string;
-  status: string;
+  status?: string;
   mustChangePassword: boolean;
-  lastLoginAt: string | null;
-  tokenVersion: number;
-  createdAt: string;
+  lastLoginAt?: string | null;
+  tokenVersion?: number;
+  createdAt?: string;
 };
 
 export type PageResult<T> = {
@@ -229,7 +229,10 @@ async function request<T>(
       requestId?: string;
     };
     if (response.status === 401 && token) {
-      clearAdminSession();
+      const detail = error.detail ?? "";
+      if (error.code === "UNAUTHORIZED" || detail.includes("token_version_revoked")) {
+        clearAdminSession();
+      }
     }
     const detail = error.detail ? `：${error.detail}` : "";
     const message = error.message
