@@ -91,6 +91,25 @@ describe("SessionRuntime submissions", () => {
     });
   });
 
+  it("keeps the fail-closed quota detail from a 503 response", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      statusText: "Service Unavailable",
+      json: async () => ({ detail: "配额服务暂不可用" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const runtime = new SessionRuntime("s1", { url: "ws://test/api/remote.mux" });
+    await runtime.submit("draft");
+    const pending = runtime.store.getState().pending;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      text: "draft",
+      state: "failed",
+      error: "配额服务暂不可用",
+    });
+  });
+
   it("returns a cancel failure without freezing the live stream", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: false,

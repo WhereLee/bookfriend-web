@@ -569,6 +569,14 @@ test("quota rejection shows its detail and clears after a retry", async ({
       });
       return;
     }
+    if (call === 3) {
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "配额服务暂不可用" }),
+      });
+      return;
+    }
     const body = (route.request().postDataJSON() ?? {}) as {
       text?: string;
       clientMessageId?: string;
@@ -598,13 +606,22 @@ test("quota rejection shows its detail and clears after a retry", async ({
     page.getByText("这次没有顺利完成：配额预留冲突，请稍后重试"),
   ).toBeVisible();
 
+  await composer.fill("再等一下");
+  await composer.press("Enter");
+  await expect(
+    page.getByText("这次没有顺利完成：配额服务暂不可用"),
+  ).toBeVisible();
+
   await composer.fill("继续");
   await composer.press("Enter");
   await expect(page.getByText("继续", { exact: true })).toBeVisible();
   await expect(page.getByText("这次没有顺利完成")).toHaveCount(0);
 
   const unexpected = errors.filter(
-    (item) => !item.includes("status of 402") && !item.includes("status of 409"),
+    (item) =>
+      !item.includes("status of 402") &&
+      !item.includes("status of 409") &&
+      !item.includes("status of 503"),
   );
   expect(unexpected).toEqual([]);
 });
