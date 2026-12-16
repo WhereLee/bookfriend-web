@@ -525,12 +525,123 @@ test("error turn shows failure note", async ({ page, request }) => {
   await composer.press("Enter");
 
   await expect(
-    page.getByText("这次没有顺利完成，可以再问一次。"),
+    page.getByText("这次没有顺利完成：模型暂时不可用"),
   ).toBeVisible();
   await expect(composer).toBeVisible();
 
   const unexpected = errors.filter(
     (item) => !item.includes("status of 500"),
   );
+  expect(unexpected).toEqual([]);
+});
+
+test("quota rejection shows its detail and clears after a retry", async ({
+  page,
+  request,
+}) => {
+  const errors = trackErrors(page);
+  const picked = await pickSession(request);
+  const mux = new MuxMock({
+    sessionId: picked.session.id,
+    transcript: [],
+    active: null,
+    latest: null,
+    ask: null,
+    list: { id: picked.session.id },
+  });
+  await mux.install(page);
+  let call = 0;
+  await page.route("**/api/harness/sessions/*/messages", async (route) => {
+    call += 1;
+    if (call === 1) {
+      await route.fulfill({
+        status: 402,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "额度不足，无法开始本轮对话" }),
+      });
+      return;
+    }
+    if (call === 2) {
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "配额预留冲突，请稍后重试" }),
+      });
+      return;
+    }
+    const body = (route.request().postDataJSON() ?? {}) as {
+      text?: string;
+      clientMessageId?: string;
+    };
+    mux.emitTranscript(
+      [userEntry(body.clientMessageId ?? "u1", body.text ?? "", 1)],
+      { list: { id: picked.session.id, message_count: 1 } },
+    );
+    await route.fulfill({
+      status: 202,
+      contentType: "application/json",
+      body: JSON.stringify({ accepted: true }),
+    });
+  });
+
+  await page.goto(picked.url);
+  const composer = page.getByRole("textbox", { name: "输入问题" });
+  await composer.fill("这段能解释一下吗");
+  await composer.press("Enter");
+  await expect(
+    page.getByText("这次没有顺利完成：额度不足，无法开始本轮对话"),
+  ).toBeVisible();
+
+  await composer.fill("再试一次");
+  await composer.press("Enter");
+  await expect(
+    page.getByText("这次没有顺利完成：配额预留冲突，请稍后重试"),
+  ).toBeVisible();
+
+  await composer.fill("继续");
+  await composer.press("Enter");
+  await expect(page.getByText("继续", { exact: true })).toBeVisible();
+  await expect(page.getByText("这次没有顺利完成")).toHaveCount(0);
+
+  const unexpected = errors.filter(
+    (item) => !item.includes("status of 402") && !item.includes("status of 409"),
+  );
+  expect(unexpected).toEqual([]);
+});
+
+test("quota rejection detail is visible on the harness chat page", async ({
+  page,
+  request,
+}) => {
+  const errors = trackErrors(page);
+  const picked = await pickSession(request);
+  const mux = new MuxMock({
+    sessionId: picked.session.id,
+    transcript: [],
+    active: null,
+    latest: null,
+    ask: null,
+    list: { id: picked.session.id },
+  });
+  await mux.install(page);
+  await page.route("**/api/harness/sessions/*/messages", async (route) => {
+    await route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "配额预留冲突，请稍后重试" }),
+    });
+  });
+
+  await page.goto(`/harness/${encodeURIComponent(picked.session.id)}`);
+  const composer = page.getByRole("textbox", { name: "输入消息" });
+  await composer.fill("这段能解释一下吗");
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(
+    page.getByText("有一条消息发送失败了。（配额预留冲突，请稍后重试）"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "移除失败消息" }).click();
+  await expect(page.getByText("有一条消息发送失败了")).toHaveCount(0);
+
+  const unexpected = errors.filter((item) => !item.includes("status of 409"));
   expect(unexpected).toEqual([]);
 });

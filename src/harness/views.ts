@@ -209,6 +209,16 @@ export function conversation(state: ProjectionState): ConversationMessage[] {
   return messages;
 }
 
+export function failedSubmissionError(state: ProjectionState): string | null {
+  for (let index = state.pending.length - 1; index >= 0; index -= 1) {
+    const item = state.pending[index];
+    if (item.state !== "failed") continue;
+    const error = item.error?.trim();
+    if (error) return error;
+  }
+  return null;
+}
+
 
 
 

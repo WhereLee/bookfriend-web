@@ -7,6 +7,7 @@ import type { BookRecord, ChatMessage, Citation, SessionSummary } from "../../ty
 import {
   activeTurn,
   assistantDraft,
+  failedSubmissionError,
   pendingAsk,
   reasoningOfMessage,
   textOfMessage,
@@ -230,7 +231,7 @@ function HarnessBookShell({
   onBookStatus,
 }: ShellProps) {
   const navigate = useNavigate();
-  const { state, submit, cancelTurn } = useSessionRuntime(sessionId);
+  const { runtime, state, submit, cancelTurn } = useSessionRuntime(sessionId);
   const [draft, setDraft] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [citations, setCitations] = useState<Citation[]>([]);
@@ -248,6 +249,7 @@ function HarnessBookShell({
   const draftTurn = assistantDraft(state);
   const ask = pendingAsk(state);
   const failed = state.status === "error" || state.pending.some((p) => p.state === "failed");
+  const failureDetail = failedSubmissionError(state);
   const liveSteps = useMemo(
     () =>
       turn ? stepsByTurn(transcriptEntries(state)).get(turn.turn) ?? [] : [],
@@ -298,6 +300,7 @@ function HarnessBookShell({
     if (!text || running) return;
     setDraft("");
     stickRef.current = true;
+    runtime.dismissFailed();
     void submit(text);
   };
 
@@ -439,6 +442,7 @@ function HarnessBookShell({
                             onClick={() => {
                               setDraft(option);
                               stickRef.current = true;
+                              runtime.dismissFailed();
                               void submit(option);
                             }}
                           >
@@ -450,8 +454,10 @@ function HarnessBookShell({
                   </div>
                 )}
                 {failed && (
-                  <div className="error-banner">
-                    这次没有顺利完成，可以再问一次。
+                  <div className="error-banner" role="alert">
+                    {failureDetail
+                      ? `这次没有顺利完成：${failureDetail}`
+                      : "这次没有顺利完成，可以再问一次。"}
                   </div>
                 )}
               </div>

@@ -4,6 +4,7 @@ import {
   activeTurn,
   assistantDraft,
   conversation,
+  failedSubmissionError,
   jobCatalogEntries,
   jobCatalogSignature,
   jobRowKillable,
@@ -177,6 +178,36 @@ describe("conversation view", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids[0]).toBe("seq:1");
     expect(ids[1]).toBe("seq:1#2");
+  });
+});
+
+describe("failed submission view", () => {
+  it("reports the latest failure detail until the failures are dismissed", () => {
+    const store = storeWith({});
+    expect(failedSubmissionError(store.getState())).toBeNull();
+    store.addPending("c1", "first");
+    store.markFailed("c1", "额度不足，无法开始本轮对话");
+    expect(failedSubmissionError(store.getState())).toBe(
+      "额度不足，无法开始本轮对话",
+    );
+    store.addPending("c2", "second");
+    store.markFailed("c2", "配额预留冲突，请稍后重试");
+    expect(failedSubmissionError(store.getState())).toBe(
+      "配额预留冲突，请稍后重试",
+    );
+    store.clearFailed();
+    expect(failedSubmissionError(store.getState())).toBeNull();
+  });
+
+  it("skips failures without a detail message", () => {
+    const store = storeWith({});
+    store.addPending("c1", "first");
+    store.markFailed("c1", "   ");
+    store.addPending("c2", "second");
+    store.markFailed("c2", "会话正忙");
+    store.addPending("c3", "third");
+    store.markFailed("c3", "");
+    expect(failedSubmissionError(store.getState())).toBe("会话正忙");
   });
 });
 

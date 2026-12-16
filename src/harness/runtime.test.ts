@@ -72,6 +72,25 @@ describe("SessionRuntime submissions", () => {
     expect(runtime.store.getState().pending).toEqual([]);
   });
 
+  it("keeps the quota rejection detail from a 402 response", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 402,
+      statusText: "Payment Required",
+      json: async () => ({ detail: "额度不足，无法开始本轮对话" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const runtime = new SessionRuntime("s1", { url: "ws://test/api/remote.mux" });
+    await runtime.submit("draft");
+    const pending = runtime.store.getState().pending;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      text: "draft",
+      state: "failed",
+      error: "额度不足，无法开始本轮对话",
+    });
+  });
+
   it("returns a cancel failure without freezing the live stream", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: false,

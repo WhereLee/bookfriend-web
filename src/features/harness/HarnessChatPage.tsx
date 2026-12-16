@@ -6,6 +6,7 @@ import {
   activeTurn,
   assistantDraft,
   conversation,
+  failedSubmissionError,
   jobCatalogEntries,
   pendingAsk,
   renderWindow,
@@ -49,6 +50,7 @@ export function HarnessChatPage() {
   const canSubmit = state.status === "live" || state.status === "repairing";
   const canSend = canSubmit && !running && draft.trim().length > 0;
   const hasFailed = state.pending.some((item) => item.state === "failed");
+  const failureDetail = failedSubmissionError(state);
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -69,6 +71,7 @@ export function HarnessChatPage() {
     const text = draft.trim();
     if (!text || !canSend) return;
     setDraft("");
+    runtime.dismissFailed();
     void submit(text);
   };
 
@@ -155,7 +158,10 @@ export function HarnessChatPage() {
                       type="button"
                       className="ghost-button"
                       disabled={!canSubmit || running}
-                      onClick={() => void submit(option)}
+                      onClick={() => {
+                        runtime.dismissFailed();
+                        void submit(option);
+                      }}
                     >
                       {option}
                     </button>
@@ -177,6 +183,7 @@ export function HarnessChatPage() {
         {hasFailed && (
           <div className="harness-banner" role="alert">
             有一条消息发送失败了。
+            {failureDetail ? `（${failureDetail}）` : ""}
             <button
               type="button"
               className="ghost-button"
