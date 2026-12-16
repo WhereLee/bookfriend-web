@@ -4,6 +4,7 @@ import {
   decodeServerFrame,
   encodeClientFrame,
   type ItemFrame,
+  type LiveFrame,
   type OpenFrame,
   type ServerErrorFrame,
 } from "./contract";
@@ -111,6 +112,7 @@ export class MuxTransport {
         streamId: this.options.streamId,
         sessionId: this.options.sessionId,
         afterSeq: this.resyncNeeded ? 0 : this.store.getState().cursor,
+        live: true,
       });
     };
     socket.onmessage = (event) => {
@@ -138,8 +140,20 @@ export class MuxTransport {
     }
     if (frame.type === "open") return this.handleOpen(frame);
     if (frame.type === "item") return this.handleItem(frame);
+    if (frame.type === "live") return this.handleLive(frame);
     if (frame.type === "end") return this.handleEnd(frame.reason, frame.generation);
     this.handleError(frame);
+  }
+
+  private handleLive(frame: LiveFrame): void {
+    if (this.disposed || this.terminal) return;
+    if (frame.sessionId !== this.options.sessionId) return;
+    if (frame.streamId !== this.options.streamId) return;
+    const state = this.store.getState();
+    if (state.status !== "live" || frame.generation !== state.generation) {
+      return;
+    }
+    this.store.applyLive(frame);
   }
 
   private handleOpen(frame: OpenFrame): void {

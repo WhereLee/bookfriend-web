@@ -99,6 +99,7 @@ describe("MuxTransport", () => {
       streamId: "st1",
       sessionId: "s1",
       afterSeq: 0,
+      live: true,
     });
     expect(sent[1]).toEqual({
       type: "accept",
@@ -266,6 +267,7 @@ describe("MuxTransport", () => {
       streamId: "st1",
       sessionId: "s1",
       afterSeq: 0,
+      live: true,
     });
     second.receive(
       makeSnapshot({
@@ -310,6 +312,7 @@ describe("MuxTransport", () => {
       streamId: "st1",
       sessionId: "s1",
       afterSeq: 0,
+      live: true,
     });
     third.receive(makeSnapshot({ generation: 3, seq: 2 }));
     expect(env.store.getState().status).toBe("live");

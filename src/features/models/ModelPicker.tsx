@@ -5,21 +5,23 @@ import { listModels, selectModel } from "./modelsApi";
 
 type Props = {
   disabled?: boolean;
+  sessionId?: string;
 };
 
-export function ModelPicker({ disabled = false }: Props) {
+export function ModelPicker({ disabled = false, sessionId }: Props) {
   const queryClient = useQueryClient();
   const [error, setError] = useState("");
+  const queryKey = ["models", sessionId ?? "global"] as const;
   const modelsQuery = useQuery({
-    queryKey: ["models"],
-    queryFn: ({ signal }) => listModels(signal),
+    queryKey,
+    queryFn: ({ signal }) => listModels(signal, sessionId),
     staleTime: 60_000,
   });
   const switching = useMutation({
-    mutationFn: (alias: string) => selectModel(alias),
+    mutationFn: (alias: string) => selectModel(alias, sessionId),
     onSuccess: (data) => {
       setError("");
-      queryClient.setQueryData(["models"], data);
+      queryClient.setQueryData(queryKey, data);
     },
     onError: (cause) => {
 

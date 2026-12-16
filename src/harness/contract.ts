@@ -192,6 +192,17 @@ export type ItemFrame = {
   repair?: boolean;
 };
 
+export type LiveFrame = {
+  type: "live";
+  streamId: string;
+  generation: number;
+  sessionId: string;
+  turn: number;
+  step: number;
+  kind: "text" | "reasoning";
+  delta: string;
+};
+
 export type EndFrame = {
   type: "end";
   streamId: string;
@@ -206,10 +217,15 @@ export type ServerErrorFrame = {
   error: { code: ErrorCode; message: string; details?: unknown };
 };
 
-export type ServerFrame = OpenFrame | ItemFrame | EndFrame | ServerErrorFrame;
+export type ServerFrame =
+  | OpenFrame
+  | ItemFrame
+  | LiveFrame
+  | EndFrame
+  | ServerErrorFrame;
 
 export type ClientFrame =
-  | { type: "open"; streamId: string; sessionId: string; afterSeq?: number; keys?: ProjectionKey[] }
+  | { type: "open"; streamId: string; sessionId: string; afterSeq?: number; keys?: ProjectionKey[]; live?: boolean }
   | { type: "accept"; streamId: string; generation: number; seq: number }
   | { type: "cancel"; streamId: string };
 
@@ -310,6 +326,22 @@ export function decodeServerFrame(raw: unknown): ServerFrame {
       seq: requireInt(frame.seq, "seq"),
       patches: patches.map(decodePatch),
       ...("repair" in frame ? { repair: Boolean(frame.repair) } : {}),
+    };
+  }
+  if (kind === "live") {
+    const deltaKind = frame.kind;
+    if (deltaKind !== "text" && deltaKind !== "reasoning") {
+      throw new ProtocolViolation("live.kind must be text or reasoning");
+    }
+    return {
+      type: "live",
+      streamId: requireString(frame.streamId, "streamId"),
+      generation: requireInt(frame.generation, "generation"),
+      sessionId: requireString(frame.sessionId, "sessionId"),
+      turn: requireInt(frame.turn, "turn"),
+      step: requireInt(frame.step, "step"),
+      kind: deltaKind,
+      delta: requireString(frame.delta, "delta"),
     };
   }
   if (kind === "end") {

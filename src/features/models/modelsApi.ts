@@ -22,8 +22,14 @@ function superseded(): Error {
   return error;
 }
 
-export async function listModels(signal?: AbortSignal): Promise<ModelsState> {
-  return requestJson<ModelsState>("/api/models", {}, { signal });
+export async function listModels(
+  signal?: AbortSignal,
+  sessionId?: string,
+): Promise<ModelsState> {
+  const suffix = sessionId
+    ? `?sessionId=${encodeURIComponent(sessionId)}`
+    : "";
+  return requestJson<ModelsState>(`/api/models${suffix}`, {}, { signal });
 }
 
 
@@ -31,18 +37,22 @@ export async function listModels(signal?: AbortSignal): Promise<ModelsState> {
 
 
 
-export async function selectModel(alias: string): Promise<ModelsState> {
+export async function selectModel(
+  alias: string,
+  sessionId?: string,
+): Promise<ModelsState> {
   selectInFlight?.abort();
   const controller = new AbortController();
   selectInFlight = controller;
   const ticket = ++selectTicket;
   try {
+    const body = sessionId ? { alias, sessionId } : { alias };
     const state = await requestJson<ModelsState>(
       "/api/models/select",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ alias }),
+        body: JSON.stringify(body),
       },
       { signal: controller.signal },
     );

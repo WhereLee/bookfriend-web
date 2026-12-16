@@ -2,10 +2,12 @@ import {
   PROJECTION_KEYS,
   ProtocolViolation,
   type ItemFrame,
+  type LiveFrame,
   type OpenFrame,
   type Patch,
   type ProjectionKey,
   type TranscriptView,
+  type TurnView,
 } from "./contract";
 
 export type ConnectionStatus =
@@ -26,6 +28,13 @@ export type PendingSubmission = {
 
 export type ProjectionRow = { value: unknown; seq: number };
 
+export type LiveTurn = {
+  turn: number;
+  step: number;
+  text: string;
+  reasoning: string;
+};
+
 export type ProjectionState = {
   sessionId: string;
   status: ConnectionStatus;
@@ -36,6 +45,7 @@ export type ProjectionState = {
   repairs: number;
   lastError: string | null;
   endReason: string | null;
+  live?: LiveTurn | null;
 };
 
 type Listener = () => void;
@@ -59,6 +69,7 @@ export class ProjectionStore {
       repairs: 0,
       lastError: null,
       endReason: null,
+      live: null,
     };
   }
 
@@ -86,7 +97,7 @@ export class ProjectionStore {
   markReconnecting(): void {
     if (this.state.status === "ended" || this.state.status === "error") return;
     this.pendingBaseline = null;
-    this.update({ status: "reconnecting" });
+    this.update({ status: "reconnecting", live: null });
   }
 
 
@@ -94,7 +105,7 @@ export class ProjectionStore {
     if (this.state.status === "ended" || this.state.status === "error") return;
     this.pendingBaseline = null;
     this.allowRewind = true;
-    this.update({ status: "reconnecting", endReason: null });
+    this.update({ status: "reconnecting", endReason: null, live: null });
   }
 
   markRepairing(): void {
@@ -103,12 +114,12 @@ export class ProjectionStore {
 
   fail(message: string): void {
     this.pendingBaseline = null;
-    this.update({ status: "error", lastError: message });
+    this.update({ status: "error", lastError: message, live: null });
   }
 
   end(reason: string): void {
     this.pendingBaseline = null;
-    this.update({ status: "ended", endReason: reason });
+    this.update({ status: "ended", endReason: reason, live: null });
   }
 
   get pendingBaselineFrame(): OpenFrame | null {
@@ -184,6 +195,7 @@ export class ProjectionStore {
       rows,
       lastError: null,
       endReason: null,
+      live: null,
     });
     this.reconcilePending();
   }
@@ -201,9 +213,70 @@ export class ProjectionStore {
     if (frame.seq <= state.cursor) return "ignored";
     if (frame.seq > state.cursor + 1) return "gap";
     const rows = this.rowsWithPatches(frame.patches, frame.seq);
-    this.update({ rows, cursor: frame.seq });
+    this.update({
+      rows,
+      cursor: frame.seq,
+      live: this.reconcileLive(rows, this.state.live),
+    });
     this.reconcilePending();
     return "applied";
+  }
+
+  applyLive(frame: LiveFrame): void {
+    const state = this.state;
+    if (state.status !== "live") return;
+    if (frame.generation !== state.generation) return;
+    if (frame.sessionId !== state.sessionId) return;
+    const active = state.rows.activeTurn?.value as TurnView | undefined;
+    if (
+      active !== undefined &&
+      active.turn === frame.turn &&
+      active.step > frame.step
+    ) {
+      return;
+    }
+    if (
+      active !== undefined &&
+      active.turn === frame.turn &&
+      active.status !== "running"
+    ) {
+      return;
+    }
+    if (
+      active !== undefined &&
+      active.turn === frame.turn &&
+      (active.text.length > 0 || active.reasoning.length > 0)
+    ) {
+      return;
+    }
+    const current = state.live;
+    if (
+      current === undefined ||
+      current === null ||
+      current.turn !== frame.turn ||
+      current.step !== frame.step
+    ) {
+      this.update({
+        live: {
+          turn: frame.turn,
+          step: frame.step,
+          text: frame.kind === "text" ? frame.delta : "",
+          reasoning: frame.kind === "reasoning" ? frame.delta : "",
+        },
+      });
+      return;
+    }
+    this.update({
+      live: {
+        ...current,
+        text:
+          frame.kind === "text" ? current.text + frame.delta : current.text,
+        reasoning:
+          frame.kind === "reasoning"
+            ? current.reasoning + frame.delta
+            : current.reasoning,
+      },
+    });
   }
 
   applyRepair(frame: ItemFrame): void {
@@ -228,8 +301,27 @@ export class ProjectionStore {
       );
     }
     const rows = this.rowsWithPatches(frame.patches, frame.seq);
-    this.update({ cursor: frame.seq, status: "live", repairs: state.repairs + 1, rows });
+    this.update({
+      cursor: frame.seq,
+      status: "live",
+      repairs: state.repairs + 1,
+      rows,
+      live: null,
+    });
     this.reconcilePending();
+  }
+
+  private reconcileLive(
+    rows: Partial<Record<ProjectionKey, ProjectionRow>>,
+    live: LiveTurn | null | undefined,
+  ): LiveTurn | null {
+    if (live === undefined || live === null) return null;
+    const active = rows.activeTurn?.value as TurnView | undefined;
+    if (active === undefined || active.status !== "running") return null;
+    if (active.turn !== live.turn) return null;
+    if (active.step > live.step) return null;
+    if (active.text.length > 0 || active.reasoning.length > 0) return null;
+    return live;
   }
 
   private rowsWithPatches(

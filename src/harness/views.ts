@@ -62,7 +62,25 @@ export function transcriptEntries(state: ProjectionState): TranscriptEntry[] {
 
 export function activeTurn(state: ProjectionState): TurnView | null {
   const value = state.rows.activeTurn?.value;
-  return value && typeof value === "object" ? (value as TurnView) : null;
+  if (!value || typeof value !== "object") return null;
+  const turn = value as TurnView;
+  const live = state.live;
+  if (
+    live === undefined ||
+    live === null ||
+    live.turn !== turn.turn ||
+    turn.status !== "running" ||
+    turn.text.length > 0 ||
+    turn.reasoning.length > 0
+  ) {
+    return turn;
+  }
+  return {
+    ...turn,
+    step: Math.max(turn.step, live.step),
+    text: live.text,
+    reasoning: live.reasoning,
+  };
 }
 
 export function sessionSummary(state: ProjectionState): SessionListView | null {
