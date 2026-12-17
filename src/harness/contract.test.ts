@@ -10,6 +10,7 @@ import {
   encodeClientFrame,
   type ClientFrame,
   type ItemFrame,
+  type LiveFrame,
   type OpenFrame,
 } from "./contract";
 import { ProjectionStore } from "./store";
@@ -18,7 +19,11 @@ import { assistantEntry, userEntry } from "./testing";
 type Fixture = {
   contractVersion: number;
   projections: Record<string, { stateVersion: number; viewSchema: string }>;
-  frames: { client: unknown[]; server: unknown[] };
+  frames: {
+    client: unknown[];
+    server: unknown[];
+    live: { client: unknown[]; server: unknown[] };
+  };
   errors: string[];
 };
 
@@ -57,6 +62,62 @@ describe("V1-06 contract fixture", () => {
       const frame = raw as ClientFrame;
       expect(JSON.parse(encodeClientFrame(frame))).toEqual(raw);
     }
+  });
+
+  it("decodes the additive live examples without changing base frames", () => {
+    expect(
+      fixture.frames.server.map((frame) => (frame as { type: string }).type),
+    ).toEqual(["open", "item", "end", "error"]);
+    const legacyOpen = fixture.frames.client[0] as Record<string, unknown>;
+    expect(legacyOpen.live).toBeUndefined();
+
+    expect(fixture.frames.live.client).toHaveLength(1);
+    const liveOpen = fixture.frames.live.client[0] as ClientFrame;
+    expect(liveOpen).toMatchObject({
+      type: "open",
+      streamId: "st1",
+      sessionId: "contract-session",
+      afterSeq: 0,
+      live: true,
+    });
+    expect(JSON.parse(encodeClientFrame(liveOpen))).toEqual(liveOpen);
+
+    const liveFrames = fixture.frames.live.server.map(
+      (frame) => decodeServerFrame(frame) as LiveFrame,
+    );
+    expect(liveFrames.map((frame) => frame.type)).toEqual([
+      "live",
+      "live",
+      "live",
+    ]);
+    expect(liveFrames.map((frame) => frame.kind)).toEqual([
+      "reasoning",
+      "text",
+      "text",
+    ]);
+    expect(liveFrames.map((frame) => frame.delta)).toEqual(["先确认", "H", "i"]);
+    for (const frame of liveFrames) {
+      expect(frame.streamId).toBe("st1");
+      expect(frame.generation).toBe(1);
+      expect(frame.sessionId).toBe("contract-session");
+      expect(frame.turn).toBe(1);
+      expect(frame.step).toBe(0);
+    }
+  });
+
+  it("keeps durable text when fixture live examples follow the fixture snapshot", () => {
+    const store = new ProjectionStore("contract-session");
+    store.proposeBaseline(fixture.frames.server[0] as OpenFrame);
+    store.acceptBaseline();
+    for (const raw of fixture.frames.live.server) {
+      store.applyLive(decodeServerFrame(raw) as LiveFrame);
+    }
+    expect(store.getState().live).toBeNull();
+    expect(store.getState().status).toBe("live");
+    const active = store.getState().rows.activeTurn?.value as {
+      text: string;
+    };
+    expect(active.text).toBe("Hi");
   });
 
   it("applies the fixture snapshot and item to the store", () => {

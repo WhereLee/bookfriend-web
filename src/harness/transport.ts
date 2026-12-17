@@ -153,7 +153,13 @@ export class MuxTransport {
     if (state.status !== "live" || frame.generation !== state.generation) {
       return;
     }
-    this.store.applyLive(frame);
+    try {
+      this.store.applyLive(frame);
+    } catch (error) {
+      this.fail(
+        error instanceof Error ? error.message : "live frame was rejected",
+      );
+    }
   }
 
   private handleOpen(frame: OpenFrame): void {

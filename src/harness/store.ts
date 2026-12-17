@@ -52,6 +52,24 @@ type Listener = () => void;
 
 type ItemResult = "applied" | "ignored" | "gap";
 
+function activeTurnView(
+  rows: Partial<Record<ProjectionKey, ProjectionRow>>,
+): TurnView | null {
+  const value = rows.activeTurn?.value;
+  if (typeof value !== "object" || value === null) return null;
+  const turn = value as Partial<TurnView>;
+  if (
+    typeof turn.turn !== "number" ||
+    typeof turn.status !== "string" ||
+    typeof turn.step !== "number" ||
+    typeof turn.text !== "string" ||
+    typeof turn.reasoning !== "string"
+  ) {
+    return null;
+  }
+  return turn as TurnView;
+}
+
 export class ProjectionStore {
   private state: ProjectionState;
   private pendingBaseline: OpenFrame | null = null;
@@ -109,7 +127,7 @@ export class ProjectionStore {
   }
 
   markRepairing(): void {
-    this.update({ status: "repairing" });
+    this.update({ status: "repairing", live: null });
   }
 
   fail(message: string): void {
@@ -227,24 +245,13 @@ export class ProjectionStore {
     if (state.status !== "live") return;
     if (frame.generation !== state.generation) return;
     if (frame.sessionId !== state.sessionId) return;
-    const active = state.rows.activeTurn?.value as TurnView | undefined;
+    const active = activeTurnView(state.rows);
+    if (active === null) return;
+    if (active.turn !== frame.turn) return;
+    if (active.status !== "running") return;
+    if (active.step > frame.step) return;
     if (
-      active !== undefined &&
-      active.turn === frame.turn &&
-      active.step > frame.step
-    ) {
-      return;
-    }
-    if (
-      active !== undefined &&
-      active.turn === frame.turn &&
-      active.status !== "running"
-    ) {
-      return;
-    }
-    if (
-      active !== undefined &&
-      active.turn === frame.turn &&
+      active.step === frame.step &&
       (active.text.length > 0 || active.reasoning.length > 0)
     ) {
       return;
@@ -316,11 +323,16 @@ export class ProjectionStore {
     live: LiveTurn | null | undefined,
   ): LiveTurn | null {
     if (live === undefined || live === null) return null;
-    const active = rows.activeTurn?.value as TurnView | undefined;
-    if (active === undefined || active.status !== "running") return null;
+    const active = activeTurnView(rows);
+    if (active === null || active.status !== "running") return null;
     if (active.turn !== live.turn) return null;
     if (active.step > live.step) return null;
-    if (active.text.length > 0 || active.reasoning.length > 0) return null;
+    if (
+      active.step === live.step &&
+      (active.text.length > 0 || active.reasoning.length > 0)
+    ) {
+      return null;
+    }
     return live;
   }
 

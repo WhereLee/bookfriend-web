@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ProjectionStore } from "./store";
 import { MuxTransport } from "./transport";
+import { activeTurn } from "./views";
 import {
   FakeScheduler,
   FakeSocket,
@@ -52,7 +53,7 @@ function setup(manualPages = false) {
   };
 }
 
-function allKeyPatches(seq: number) {
+function allKeyPatches(seq: number, active: unknown = null) {
   return [
     {
       key: "transcript",
@@ -67,15 +68,30 @@ function allKeyPatches(seq: number) {
       viewSchema: "transcript.v2",
     },
     { key: "sessionList", value: null },
-    { key: "activeTurn", value: null },
-    { key: "latestTurn", value: null },
+    { key: "activeTurn", value: active },
+    { key: "latestTurn", value: active },
     { key: "pendingAsk", value: null },
   ];
+}
+
+function liveFrame(extra: Record<string, unknown> = {}) {
+  return {
+    type: "live",
+    streamId: "st1",
+    generation: 1,
+    sessionId: "s1",
+    turn: 1,
+    step: 1,
+    kind: "text",
+    delta: "流",
+    ...extra,
+  };
 }
 
 function openLive(
   env: ReturnType<typeof setup>,
   seq = 4,
+  activeText: string | null = null,
 ): void {
   env.transport.connect();
   env.socket().open();
@@ -83,6 +99,7 @@ function openLive(
     makeSnapshot({
       seq,
       messages: [userEntry(1, "hello", "u1"), assistantEntry(2, "hi")],
+      activeText,
     }),
   );
 }
@@ -668,5 +685,285 @@ describe("MuxTransport", () => {
       error: { code: "STALE_GENERATION", message: "old generation" },
     });
     expect(env.store.getState().status).toBe("live");
+  });
+});
+
+describe("MuxTransport live overlay", () => {
+  it("clears the overlay on reconnect and ignores stale-generation live frames", () => {
+    const env = setup();
+    openLive(env, 4, "");
+    env.socket().receive(liveFrame({ delta: "旧" }));
+    expect(env.store.getState().live?.text).toBe("旧");
+
+    env.socket().serverClose();
+    expect(env.store.getState().status).toBe("reconnecting");
+    expect(env.store.getState().live).toBeNull();
+    env.scheduler.runNext();
+    const second = env.socket();
+    second.open();
+    second.receive(makeSnapshot({ generation: 2, seq: 4, activeText: "" }));
+    second.receive(liveFrame({ generation: 1, delta: "旧代" }));
+    expect(env.store.getState().live).toBeNull();
+    second.receive(liveFrame({ generation: 2, delta: "新代" }));
+    expect(env.store.getState().live?.text).toBe("新代");
+    expect(activeTurn(env.store.getState())?.text).toBe("新代");
+  });
+
+  it("does not replay mid-turn live text on reconnect and settles on the durable message", () => {
+    const env = setup();
+    openLive(env, 4, "");
+    env.socket().receive(liveFrame({ delta: "半" }));
+    expect(env.store.getState().live?.text).toBe("半");
+    env.socket().serverClose();
+    expect(env.store.getState().live).toBeNull();
+
+    env.scheduler.runNext();
+    const second = env.socket();
+    second.open();
+    second.receive(makeSnapshot({ generation: 2, seq: 6, activeText: "" }));
+    expect(env.store.getState().status).toBe("live");
+    expect(env.store.getState().generation).toBe(2);
+    expect(env.store.getState().live).toBeNull();
+    expect(activeTurn(env.store.getState())?.text).toBe("");
+
+    second.receive(
+      makeItem(
+        7,
+        [
+          {
+            key: "activeTurn",
+            value: {
+              turn: 1,
+              turn_id: "t1",
+              status: "running",
+              started_at: 0,
+              last_event_seq: 7,
+              step: 1,
+              text: "一半答案",
+              reasoning: "",
+            },
+          },
+          {
+            key: "transcript",
+            value: {
+              messages: [
+                userEntry(1, "hello", "u1"),
+                assistantEntry(2, "hi"),
+                assistantEntry(7, "一半答案"),
+              ],
+            },
+            stateVersion: 2,
+            viewSchema: "transcript.v2",
+          },
+        ],
+        { generation: 2 },
+      ),
+    );
+    expect(activeTurn(env.store.getState())?.text).toBe("一半答案");
+    expect(env.store.getState().live).toBeNull();
+  });
+
+  it("clears the overlay while repairing and resumes after the repair page", async () => {
+    const env = setup(true);
+    openLive(env, 4, "");
+    env.socket().receive(liveFrame({ delta: "旧" }));
+    expect(env.store.getState().live?.text).toBe("旧");
+
+    env.socket().receive(makeItem(6, []));
+    expect(env.store.getState().status).toBe("repairing");
+    expect(env.store.getState().live).toBeNull();
+    env.socket().receive(liveFrame({ delta: "修" }));
+    expect(env.store.getState().live).toBeNull();
+
+    const repairedActive = {
+      turn: 1,
+      turn_id: "t1",
+      status: "running",
+      started_at: 0,
+      last_event_seq: 6,
+      step: 2,
+      text: "",
+      reasoning: "",
+    };
+    env.pageResolvers[0](
+      makeItem(6, allKeyPatches(6, repairedActive), { repair: true }),
+    );
+    await env.flush();
+    expect(env.store.getState().status).toBe("live");
+    expect(env.store.getState().cursor).toBe(6);
+    expect(env.store.getState().live).toBeNull();
+    env.socket().receive(liveFrame({ step: 2, delta: "新" }));
+    expect(activeTurn(env.store.getState())).toMatchObject({
+      step: 2,
+      text: "新",
+    });
+  });
+
+  it("fails closed when applying a live frame throws", () => {
+    const env = setup();
+    openLive(env, 4, "");
+    vi.spyOn(env.store, "applyLive").mockImplementation(() => {
+      throw new Error("live rejected");
+    });
+    expect(() => env.socket().receive(liveFrame({ delta: "x" }))).not.toThrow();
+    expect(env.store.getState().status).toBe("error");
+    expect(env.store.getState().lastError).toContain("live rejected");
+    expect(env.scheduler.pending).toBe(0);
+  });
+
+  it("clears the overlay on terminal end and error frames", () => {
+    const ended = setup();
+    openLive(ended, 4, "");
+    ended.socket().receive(liveFrame({ delta: "流" }));
+    ended.socket().receive({
+      type: "end",
+      streamId: "st1",
+      generation: 1,
+      reason: "completed",
+    });
+    expect(ended.store.getState().status).toBe("ended");
+    expect(ended.store.getState().live).toBeNull();
+
+    const errored = setup();
+    openLive(errored, 4, "");
+    errored.socket().receive(liveFrame({ delta: "流" }));
+    errored.socket().receive({
+      type: "error",
+      streamId: "st1",
+      generation: 1,
+      error: { code: "ACCESS_DENIED", message: "denied" },
+    });
+    expect(errored.store.getState().status).toBe("error");
+    expect(errored.store.getState().live).toBeNull();
+  });
+
+  it("keeps live overlays isolated per tab and converges on durable items", () => {
+    const tabA = setup();
+    const tabB = setup();
+    openLive(tabA, 4, "");
+    openLive(tabB, 4, "");
+    tabA.socket().receive(liveFrame({ delta: "同步" }));
+    tabB.socket().receive(liveFrame({ delta: "同步" }));
+    expect(tabA.store.getState().live?.text).toBe("同步");
+    expect(tabB.store.getState().live?.text).toBe("同步");
+
+    tabA.socket().serverClose();
+    expect(tabA.store.getState().status).toBe("reconnecting");
+    expect(tabA.store.getState().live).toBeNull();
+    expect(tabB.store.getState().live?.text).toBe("同步");
+
+    tabA.scheduler.runNext();
+    const second = tabA.socket();
+    second.open();
+    second.receive(makeSnapshot({ generation: 2, seq: 4, activeText: "" }));
+    expect(tabA.store.getState().generation).toBe(2);
+
+    const active = {
+      turn: 1,
+      turn_id: "t1",
+      status: "running",
+      started_at: 0,
+      last_event_seq: 5,
+      step: 1,
+      text: "完整",
+      reasoning: "",
+    };
+    const transcript = {
+      messages: [
+        userEntry(1, "hello", "u1"),
+        assistantEntry(2, "hi"),
+        assistantEntry(5, "完整"),
+      ],
+    };
+    second.receive(
+      makeItem(
+        5,
+        [
+          { key: "activeTurn", value: active },
+          {
+            key: "transcript",
+            value: transcript,
+            stateVersion: 2,
+            viewSchema: "transcript.v2",
+          },
+        ],
+        { generation: 2 },
+      ),
+    );
+    tabB.socket().receive(
+      makeItem(5, [
+        { key: "activeTurn", value: active },
+        {
+          key: "transcript",
+          value: transcript,
+          stateVersion: 2,
+          viewSchema: "transcript.v2",
+        },
+      ]),
+    );
+    expect(activeTurn(tabA.store.getState())?.text).toBe("完整");
+    expect(activeTurn(tabB.store.getState())?.text).toBe("完整");
+    expect(tabA.store.getState().live).toBeNull();
+    expect(tabB.store.getState().live).toBeNull();
+    expect(tabA.store.getState().cursor).toBe(5);
+    expect(tabB.store.getState().cursor).toBe(5);
+    expect(tabA.store.getState().repairs).toBe(0);
+    expect(tabB.store.getState().repairs).toBe(0);
+  });
+
+  it("still completes a turn when the server ignores live negotiation", () => {
+    const env = setup();
+    env.transport.connect();
+    const socket = env.socket();
+    socket.open();
+    expect(socket.sentFrames()[0]).toMatchObject({
+      type: "open",
+      live: true,
+    });
+    socket.receive(
+      makeSnapshot({
+        seq: 4,
+        messages: [userEntry(1, "hello", "u1")],
+        activeText: "",
+      }),
+    );
+    socket.receive(
+      makeItem(5, [
+        {
+          key: "activeTurn",
+          value: {
+            turn: 1,
+            turn_id: "t1",
+            status: "running",
+            started_at: 0,
+            last_event_seq: 5,
+            step: 1,
+            text: "完整答案",
+            reasoning: "",
+          },
+        },
+        {
+          key: "transcript",
+          value: {
+            messages: [
+              userEntry(1, "hello", "u1"),
+              assistantEntry(5, "完整答案"),
+            ],
+          },
+          stateVersion: 2,
+          viewSchema: "transcript.v2",
+        },
+      ]),
+    );
+    expect(env.store.getState().live).toBeNull();
+    expect(activeTurn(env.store.getState())?.text).toBe("完整答案");
+    socket.receive({
+      type: "end",
+      streamId: "st1",
+      generation: 1,
+      reason: "completed",
+    });
+    expect(env.store.getState().status).toBe("ended");
+    expect(activeTurn(env.store.getState())?.text).toBe("完整答案");
   });
 });
